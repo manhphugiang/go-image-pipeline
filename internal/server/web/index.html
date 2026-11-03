@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Go-Image-Pipeline · Thumbnail, Watermark & EXIF</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --border: #1f2937;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --ok: #34d399;
+      --err: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 2rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(17, 24, 39, 0.85);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    header h1 { margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
+    header .links a {
+      color: var(--accent);
+      text-decoration: none;
+      margin-left: 1rem;
+      font-size: 0.9rem;
+    }
+    main { max-width: 1120px; margin: 0 auto; padding: 1.5rem; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+      margin-bottom: 1.5rem;
+    }
+    .upload-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.25rem; }
+    input[type="text"], input[type="number"], input[type="file"] {
+      width: 100%;
+      padding: 0.5rem 0.65rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+    button {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      border-radius: 8px;
+      padding: 0.6rem 1.2rem;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    #status { margin-top: 0.75rem; font-size: 0.9rem; }
+    .ok { color: var(--ok); }
+    .err { color: var(--err); }
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 1rem;
+    }
+    .item {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .item img {
+      width: 100%;
+      height: 180px;
+      object-fit: cover;
+      background: #0f172a;
+      cursor: pointer;
+    }
+    .item-body { padding: 0.85rem; font-size: 0.85rem; }
+    .item-title {
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 0.35rem;
+    }
+    .meta { color: var(--muted); font-size: 0.78rem; }
+    .actions {
+      display: flex;
+      gap: 0.5rem;
+      margin-top: 0.6rem;
+      flex-wrap: wrap;
+    }
+    .actions a {
+      font-size: 0.75rem;
+      color: var(--accent);
+      text-decoration: none;
+      border: 1px solid var(--border);
+      padding: 0.2rem 0.5rem;
+      border-radius: 6px;
+    }
+    dialog {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      max-width: 780px;
+      width: 92vw;
+      padding: 1rem;
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.75); }
+    dialog img { max-width: 100%; max-height: 60vh; display: block; margin: 0 auto 1rem; border-radius: 8px; }
+    pre {
+      background: #0f172a;
+      padding: 0.75rem;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Go-Image-Pipeline</h1>
+    <div class="links">
+      <a href="/api/images" target="_blank">API JSON</a>
+      <a href="/metrics" target="_blank">Prometheus /metrics</a>
+      <a href="/healthz" target="_blank">Health</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <form id="uploadForm">
+        <div class="upload-grid">
+          <div>
+            <label for="files">Images (JPEG, PNG, GIF)</label>
+            <input id="files" name="files" type="file" accept="image/*" multiple required />
+          </div>
+          <div>
+            <label for="watermark">Watermark Text</label>
+            <input id="watermark" name="watermark" type="text" value="go-image-pipeline" />
+          </div>
+          <div>
+            <label for="thumbWidth">Thumb Max Width</label>
+            <input id="thumbWidth" name="thumb_width" type="number" value="320" min="32" max="2048" />
+          </div>
+          <div>
+            <label for="thumbHeight">Thumb Max Height</label>
+            <input id="thumbHeight" name="thumb_height" type="number" value="320" min="32" max="2048" />
+          </div>
+        </div>
+        <button id="submitBtn" type="submit">Process &amp; Upload</button>
+        <div id="status"></div>
+      </form>
+    </section>
+
+    <section>
+      <h2>Processed Gallery (<span id="count">0</span>)</h2>
+      <div id="gallery" class="gallery"></div>
+    </section>
+  </main>
+
+  <dialog id="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
+      <strong id="modalTitle">Preview</strong>
+      <button type="button" onclick="document.getElementById('modal').close()">Close</button>
+    </div>
+    <img id="modalImg" src="" alt="Watermarked preview" />
+    <pre id="modalExif"></pre>
+  </dialog>
+
+  <script>
+    const galleryEl = document.getElementById('gallery');
+    const countEl = document.getElementById('count');
+    const statusEl = document.getElementById('status');
+    const formEl = document.getElementById('uploadForm');
+    const submitBtn = document.getElementById('submitBtn');
+
+    async function loadGallery() {
+      const res = await fetch('/api/images');
+      const items = await res.json();
+      countEl.textContent = items.length;
+      galleryEl.innerHTML = '';
+      for (const item of items) {
+        const card = document.createElement('div');
+        card.className = 'item';
+        const exifSummary = item.exif && item.exif.has_exif
+          ? `${item.exif.make || ''} ${item.exif.model || ''} ${item.exif.f_number || ''} ${item.exif.exposure_time || ''}`.trim()
+          : 'No EXIF tags';
+
+        card.innerHTML = `
+          <img src="/files/thumbnails/${encodeURIComponent(item.thumbnail_file)}" alt="${item.original_name}" />
+          <div class="item-body">
+            <div class="item-title" title="${item.original_name}">${item.original_name}</div>
+            <div class="meta">${item.exif.width}x${item.exif.height} (${item.exif.format}) &rarr; ${item.thumb_width}x${item.thumb_height}</div>
+            <div class="meta">${exifSummary || 'EXIF parsed'} &middot; ${item.duration_ms}ms</div>
+            <div class="actions">
+              <a href="/files/watermarked/${encodeURIComponent(item.watermarked_file)}" target="_blank">Watermarked</a>
+              <a href="/files/originals/${encodeURIComponent(item.original_file)}" target="_blank">Original</a>
+              <a href="/api/images/${encodeURIComponent(item.id)}" target="_blank">EXIF JSON</a>
+            </div>
+          </div>
+        `;
+        card.querySelector('img').addEventListener('click', () => {
+          document.getElementById('modalTitle').textContent = item.original_name;
+          document.getElementById('modalImg').src = `/files/watermarked/${encodeURIComponent(item.watermarked_file)}`;
+          document.getElementById('modalExif').textContent = JSON.stringify(item.exif, null, 2);
+          document.getElementById('modal').showModal();
+        });
+        galleryEl.appendChild(card);
+      }
+    }
+
+    formEl.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      submitBtn.disabled = true;
+      statusEl.className = '';
+      statusEl.textContent = 'Processing through concurrent pipeline...';
+      try {
+        const fd = new FormData(formEl);
+        const res = await fetch('/api/upload', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Upload failed');
+        }
+        statusEl.className = 'ok';
+        statusEl.textContent = `Processed ${data.items.length} image(s)` + (data.errors?.length ? ` (${data.errors.length} failed)` : '');
+        formEl.reset();
+        await loadGallery();
+      } catch (err) {
+        statusEl.className = 'err';
+        statusEl.textContent = err.message;
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    loadGallery();
+  </script>
+</body>
+</html>
